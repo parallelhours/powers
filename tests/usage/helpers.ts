@@ -42,7 +42,7 @@ export type World = {
 
 export function world(
   on: On,
-  opts: { env?: Record<string, string>; router?: Router; seed?: Record<string, unknown>; now?: number; window?: number; storeFails?: boolean; compactUsage?: ModelUsage; registered?: string[] } = {},
+  opts: { env?: Record<string, string>; router?: Router; seed?: Record<string, unknown>; now?: number; window?: number; storeFails?: boolean; compactUsage?: ModelUsage; registered?: string[]; keysFail?: boolean } = {},
 ): World {
   const sent: Sent[] = []
   const status: string[] = []
@@ -62,7 +62,10 @@ export function world(
     store.delete((e as { key: string }).key)
     return { value: undefined }
   })
-  on('store.keys', () => ({ value: [...store.keys()] }))
+  on('store.keys', () => {
+    if (opts.keysFail) throw new Error('unreadable')
+    return { value: [...store.keys()] }
+  })
   on('session.start', (_$, e) => ({ cwd: (e as { cwd: string }).cwd }))
   on('tool.register', (_$, e) => {
     const name = (e as { name: string }).name

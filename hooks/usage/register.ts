@@ -30,6 +30,11 @@ type Live = {
   polling: boolean
   backoff: number
   problem: string | undefined
+  unreachable: boolean
+  unlinked: boolean
+  conflicts: number
+  unavailable: number
+  shown: string | undefined
 }
 
 type Caps = { usage_events?: unknown; max_batch?: unknown; max_age_days?: unknown; account_id?: unknown }
@@ -139,7 +144,8 @@ async function getJson($: EngineInterface, cfg: Config, path: string): Promise<{
 }
 
 // Retention and assignment need no network. Returns the links waiting to send.
-async function tidy($: EngineInterface, now: number): Promise<{ pending: Map<string, Pending>; links: Link[] }> {
+async function tidy($: EngineInterface, live: Live, now: number): Promise<{ pending: Map<string, Pending>; links: Link[] }> {
+  const session = await $.session.id()
   const maxAgeDays = Math.min(MAX_RETRY_DAYS, Number((await $.store.get('max_age_days')) ?? MAX_RETRY_DAYS) || MAX_RETRY_DAYS)
   for (const [k, v] of await readAll($, UNASSIGNED)) {
     const p = v as Pending
@@ -156,6 +162,7 @@ async function tidy($: EngineInterface, now: number): Promise<{ pending: Map<str
       await $.store.delete(k)
       await bump($, { unavailable: 1 })
     } else if (assign(p, links) === undefined) {
+      if (p.session_id === session) live.unlinked = true
       await $.store.set(UNASSIGNED + p.record.event_id, p)
       await $.store.delete(k)
       await bump($, { unassigned: 1 })
@@ -176,6 +183,7 @@ async function flush($: EngineInterface, live: Live, options: Readonly<Record<st
   try {
     return await flushOnce($, live, options)
   } finally {
+    showStatus($, live)
     live.sending = false
     if (live.again) {
       live.again = false
@@ -187,7 +195,7 @@ async function flush($: EngineInterface, live: Live, options: Readonly<Record<st
 async function flushOnce($: EngineInterface, live: Live, options: Readonly<Record<string, unknown>>): Promise<boolean> {
   const cfg = await config($, live, options)
   if (!cfg.enabled) return false
-  const { pending, links } = await tidy($, await $.clock.now())
+  const { pending, links } = await tidy($, live, await $.clock.now())
   const ready = links.filter((l) => l.stopped_at !== undefined && [...pending.values()].some((p) => assign(p, [l]) === l.timer_id))
   for (const l of links) {
     if (l.stopped_at !== undefined && !ready.includes(l)) await $.store.delete(linkKey(l.session_id, l.timer_id))
@@ -219,6 +227,7 @@ async function flushOnce($: EngineInterface, live: Live, options: Readonly<Recor
   if (typeof caps.max_age_days === 'number') await $.store.set('max_age_days', caps.max_age_days)
   const batch = typeof caps.max_batch === 'number' && caps.max_batch > 0 ? Math.min(caps.max_batch, 500) : 100
   live.problem = undefined
+  live.unreachable = false
 
   let waiting = false
   const now = await $.clock.now()
@@ -233,6 +242,7 @@ async function flushOnce($: EngineInterface, live: Live, options: Readonly<Recor
 }
 
 async function failed($: EngineInterface, live: Live): Promise<boolean> {
+  live.unreachable = true
   await bump($, { failed: 1 })
   live.backoff = Math.min(MAX_BACKOFF_MS, live.backoff > 0 ? live.backoff * 2 : 2 * MINUTE)
   return true
@@ -306,6 +316,7 @@ async function postBatch($: EngineInterface, live: Live, cfg: Config, timerId: s
     await failed($, live)
     return 'stop'
   }
+  live.unreachable = false
   let results: { event_id?: unknown; status?: unknown }[] = []
   try {
     results = ((JSON.parse(res.text) as { results?: unknown }).results ?? []) as typeof results
@@ -318,11 +329,14 @@ async function postBatch($: EngineInterface, live: Live, cfg: Config, timerId: s
     if (status === 'saved' || status === 'duplicate') {
       await $.store.delete(k)
       await bump($, { sent: 1 })
+      await $.store.set('last_sent_at', new Date(await $.clock.now()).toISOString())
     } else if (status === 'conflict') {
       await $.store.delete(k)
+      live.conflicts++
       await bump($, { conflicts: 1 })
     } else if (status === 'rejected') {
       await $.store.delete(k)
+      live.unavailable++
       await bump($, { unavailable: 1 })
     }
     // No result: it stays waiting and goes in a later batch.
@@ -364,11 +378,29 @@ async function registerTools($: EngineInterface) {
 async function serveTool($: EngineInterface, live: Live, options: Readonly<Record<string, unknown>>, kind: 'link' | 'unlink', input: Record<string, unknown>) {
   try {
     const text = kind === 'link' ? await linkTimer($, input) : await unlinkTimer($, input)
+    if (kind === 'link') live.unlinked = false
     if (kind === 'unlink') kick($, live, options)
     return { result: { text } }
   } catch (err) {
     return { deny: err instanceof Error ? err.message : 'failed' }
   }
+}
+
+// One short line, only when something is wrong; cleared when all is well.
+function statusLine(live: Live): string | undefined {
+  if (live.problem) return 'Parallel Hours usage: not sent. Run /parallelhours-usage.'
+  if (live.unreachable) return 'Parallel Hours unreachable; usage waits locally.'
+  if (live.conflicts > 0) return `Parallel Hours usage: ${live.conflicts} conflict(s). Run /parallelhours-usage.`
+  if (live.unlinked) return 'Usage not linked to a timer. Run session-start.'
+  if (live.unavailable > 0) return `Usage unavailable for ${live.unavailable} request(s) (interrupted).`
+  return undefined
+}
+
+function showStatus($: EngineInterface, live: Live) {
+  const line = statusLine(live)
+  if (line === live.shown) return
+  live.shown = line
+  $.ui.status(line)
 }
 
 function safely($: EngineInterface, work: () => Promise<void>) {
@@ -378,20 +410,29 @@ function safely($: EngineInterface, work: () => Promise<void>) {
 async function statusText($: EngineInterface, live: Live, options: Readonly<Record<string, unknown>>): Promise<string> {
   const cfg = await config($, live, options)
   if (!cfg.enabled) return 'Parallel Hours usage: off. Turn it on in /plugin (parallel-powers, "Send token usage").'
-  const counts = { ...ZERO_COUNTS, ...((await $.store.get('counts')) as Partial<Counts> | undefined) }
-  const keys = await $.store.keys()
-  const waiting = keys.filter((k) => k.startsWith(PENDING)).length
+  let tally: string
+  let lastSend = 'unknown'
+  try {
+    const counts = { ...ZERO_COUNTS, ...((await $.store.get('counts')) as Partial<Counts> | undefined) }
+    const waiting = (await $.store.keys()).filter((k) => k.startsWith(PENDING)).length
+    tally = `Recorded ${counts.recorded}, sent ${counts.sent}, waiting ${waiting}, unavailable ${counts.unavailable}, unassigned ${counts.unassigned}, failed sends ${counts.failed}, conflicts ${counts.conflicts}, errors ${counts.hook_errors}.`
+    lastSend = ((await $.store.get('last_sent_at')) as string | undefined) ?? 'never'
+  } catch {
+    tally = 'Counts: unknown (the local store could not be read).'
+  }
   const token = cfg.tokenSource === 'none' ? 'No Parallel Hours token: set TKPI_PAT or the token in /plugin. Nothing is sent.' : `Token from ${cfg.tokenSource}.`
   return [
     'Parallel Hours usage: on.',
     token,
     ...(live.problem ? [live.problem] : []),
-    `Recorded ${counts.recorded}, sent ${counts.sent}, waiting ${waiting}, unavailable ${counts.unavailable}, unassigned ${counts.unassigned}, failed sends ${counts.failed}, conflicts ${counts.conflicts}, errors ${counts.hook_errors}.`,
+    ...(live.unlinked ? ['This session is not linked to a timer, so its usage is unassigned. Start a session with /parallel-powers:session-start.'] : []),
+    tally,
+    `Last send: ${lastSend}`,
   ].join('\n')
 }
 
 export const register: Register = (on, options) => {
-  const live: Live = { cfg: undefined, lastModel: 'unknown', sending: false, again: false, looping: false, polling: false, backoff: 0, problem: undefined }
+  const live: Live = { cfg: undefined, lastModel: 'unknown', sending: false, again: false, looping: false, polling: false, backoff: 0, problem: undefined, unreachable: false, unlinked: false, conflicts: 0, unavailable: 0, shown: undefined }
 
   on('session.start', async ($, e, next) => {
     const res = await next(e)
@@ -425,7 +466,8 @@ export const register: Register = (on, options) => {
       if (!cfg.enabled) return r
       const category: Category = e.agentId === undefined ? 'main' : 'subagent'
       if (r.usage === null) {
-        void bump($, { unavailable: 1 })
+        live.unavailable++
+        void bump($, { unavailable: 1 }).then(() => kick($, live, options))
       } else {
         const model = String(r.usage.model ?? '')
         if (category === 'main' && model) live.lastModel = model
