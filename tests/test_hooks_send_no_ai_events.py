@@ -7,7 +7,6 @@ import subprocess
 import threading
 
 import pytest
-
 from test_hook_registration import MANIFESTS, REPO, registered_commands
 
 TIMER = {"timer_id": "T", "session_id": "S", "start_time": "2026-01-01T00:00:00Z"}
@@ -59,7 +58,7 @@ def run_manifest(name: str, pat: str, tmp) -> tuple[list, list]:
             })
             for command in cmds:
                 done = subprocess.run(["bash", "-c", command], input=payload, text=True,
-                                      env=env, cwd=tmp, capture_output=True, timeout=60)
+                                      env=env, cwd=tmp, capture_output=True, timeout=60, check=False)
                 results.append((event, command, done.returncode, done.stderr))
     finally:
         server.shutdown()
