@@ -4,14 +4,36 @@
 // subagent. Never reads prompts, answers, tool calls or messages.
 // Copyright (c) 2026 Parallel Hours LLC. PolyForm Noncommercial 1.0.0.
 import type { EngineInterface, Register } from 'claude-code'
-import { type Category, type Config, type Counts, type Link, type Pending, type UsageLike, ZERO_COUNTS, isTimerId, linkKey, resolveConfig, toRecord } from './record'
+import { type Category, type Config, type Counts, type Link, type Pending, type UsageLike, ZERO_COUNTS, assign, isAllowedUrl, isTimerId, linkKey, resolveConfig, toRecord, toWire } from './record'
 
 const PENDING = 'pending:'
+const UNASSIGNED = 'unassigned:'
+const CLIENT_VERSION = '1.5.0'
+const MINUTE = 60_000
+const DAY = 86_400_000
+const MAX_STORED = 5000 // records waiting or unassigned
+const UNASSIGNED_KEEP_MS = 7 * DAY
+const MAX_RETRY_DAYS = 30
+const POLL_MS = MINUTE // while a stopped timer waits to be sent
+const IDLE_MS = 15 * MINUTE
+const MAX_BACKOFF_MS = 60 * MINUTE
 const COMMAND = 'parallelhours-usage'
 const LINK = 'parallelhours_usage_link'
 const UNLINK = 'parallelhours_usage_unlink'
 
-type Live = { cfg: Config | undefined; lastModel: string }
+type Live = {
+  cfg: Config | undefined
+  lastModel: string
+  sending: boolean
+  again: boolean
+  looping: boolean
+  polling: boolean
+  backoff: number
+  problem: string | undefined
+}
+
+type Caps = { usage_events?: unknown; max_batch?: unknown; max_age_days?: unknown; account_id?: unknown }
+type Daily = Record<string, { records: number; input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number }>
 
 // Counter updates run one at a time: concurrent read-modify-writes lose updates.
 let countsChain: Promise<void> = Promise.resolve()
@@ -44,9 +66,268 @@ async function keep($: EngineInterface, u: UsageLike, category: Category, model:
       window = undefined
     }
   }
+  const stored = (await $.store.keys()).filter((k) => k.startsWith(PENDING) || k.startsWith(UNASSIGNED)).length
+  if (stored >= MAX_STORED) {
+    await bump($, { unavailable: 1 })
+    $.ui.status('Parallel Hours usage: the local store is full, so new requests aren\'t recorded. Run /parallelhours-usage.')
+    return
+  }
   const pending: Pending = { record: toRecord(u, category, at, crypto.randomUUID(), model, window), session_id: await $.session.id() }
   await $.store.set(PENDING + pending.record.event_id, pending)
   await bump($, { recorded: 1 })
+}
+
+// ---- Sending: runs only from $.clock timers, never inside a request. ----
+
+// One pass soon; while a stopped timer waits, one chain polls again.
+function kick($: EngineInterface, live: Live, options: Readonly<Record<string, unknown>>, delay = 0) {
+  $.clock.after(delay, () => {
+    void flush($, live, options)
+      .catch(() => bump($, { hook_errors: 1 }).then(() => false))
+      .then((busy) => {
+        if (!busy || live.polling) return
+        live.polling = true
+        $.clock.after(live.backoff > 0 ? live.backoff : POLL_MS, () => {
+          live.polling = false
+          kick($, live, options)
+        })
+      })
+  })
+}
+
+function loop($: EngineInterface, live: Live, options: Readonly<Record<string, unknown>>, delay: number) {
+  $.clock.after(delay, () => {
+    void flush($, live, options)
+      .catch(() => bump($, { hook_errors: 1 }))
+      .then((busy) => loop($, live, options, live.backoff > 0 ? live.backoff : busy ? POLL_MS : IDLE_MS))
+  })
+}
+
+async function readAll($: EngineInterface, prefix: string): Promise<Map<string, unknown>> {
+  const out = new Map<string, unknown>()
+  for (const k of await $.store.keys()) {
+    if (!k.startsWith(prefix)) continue
+    const v = await $.store.get(k)
+    if (v !== undefined) out.set(k, v)
+  }
+  return out
+}
+
+async function addDaily($: EngineInterface, p: Pending) {
+  const daily = { ...((await $.store.get('unassigned_daily')) as Daily | undefined) }
+  const day = new Date(p.record.at).toISOString().slice(0, 10)
+  const d = daily[day] ?? { records: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0 }
+  d.records += 1
+  d.input_tokens += p.record.input_tokens
+  d.output_tokens += p.record.output_tokens
+  d.cache_read_tokens += p.record.cache_read_input_tokens
+  d.cache_write_tokens += p.record.cache_creation_input_tokens
+  daily[day] = d
+  for (const k of Object.keys(daily).sort().slice(0, -90)) delete daily[k]
+  await $.store.set('unassigned_daily', daily)
+}
+
+async function getJson($: EngineInterface, cfg: Config, path: string): Promise<{ status: number; body: Record<string, unknown> }> {
+  const res = await $.http.fetch(`${cfg.baseUrl}${path}`, { method: 'GET', headers: { authorization: `Bearer ${cfg.token}` }, timeoutMs: 10_000 })
+  let body: Record<string, unknown> = {}
+  try {
+    body = JSON.parse(res.text) as Record<string, unknown>
+  } catch {
+    body = {}
+  }
+  return { status: res.status, body }
+}
+
+// Retention and assignment need no network. Returns the links waiting to send.
+async function tidy($: EngineInterface, now: number): Promise<{ pending: Map<string, Pending>; links: Link[] }> {
+  const maxAgeDays = Math.min(MAX_RETRY_DAYS, Number((await $.store.get('max_age_days')) ?? MAX_RETRY_DAYS) || MAX_RETRY_DAYS)
+  for (const [k, v] of await readAll($, UNASSIGNED)) {
+    const p = v as Pending
+    if (p.record.at < now - UNASSIGNED_KEEP_MS) {
+      await addDaily($, p)
+      await $.store.delete(k)
+    }
+  }
+  const links = [...(await readAll($, 'link:')).values()] as Link[]
+  const pending = new Map<string, Pending>()
+  for (const [k, v] of await readAll($, PENDING)) {
+    const p = v as Pending
+    if (p.record.at < now - maxAgeDays * DAY) {
+      await $.store.delete(k)
+      await bump($, { unavailable: 1 })
+    } else if (assign(p, links) === undefined) {
+      await $.store.set(UNASSIGNED + p.record.event_id, p)
+      await $.store.delete(k)
+      await bump($, { unassigned: 1 })
+    } else {
+      pending.set(k, p)
+    }
+  }
+  return { pending, links }
+}
+
+// One pass. Returns true when a stopped timer still waits to be sent.
+async function flush($: EngineInterface, live: Live, options: Readonly<Record<string, unknown>>): Promise<boolean> {
+  if (live.sending) {
+    live.again = true
+    return true
+  }
+  live.sending = true
+  try {
+    return await flushOnce($, live, options)
+  } finally {
+    live.sending = false
+    if (live.again) {
+      live.again = false
+      kick($, live, options)
+    }
+  }
+}
+
+async function flushOnce($: EngineInterface, live: Live, options: Readonly<Record<string, unknown>>): Promise<boolean> {
+  const cfg = await config($, live, options)
+  if (!cfg.enabled) return false
+  const { pending, links } = await tidy($, await $.clock.now())
+  const ready = links.filter((l) => l.stopped_at !== undefined && [...pending.values()].some((p) => assign(p, [l]) === l.timer_id))
+  for (const l of links) {
+    if (l.stopped_at !== undefined && !ready.includes(l)) await $.store.delete(linkKey(l.session_id, l.timer_id))
+  }
+  if (cfg.tokenSource === 'none') return false
+  if (!isAllowedUrl(cfg.baseUrl)) {
+    live.problem = 'The Parallel Hours URL must use HTTPS (plain http only for localhost). Nothing is sent.'
+    return false
+  }
+  if (ready.length === 0) return false
+
+  let caps: Caps
+  try {
+    const r = await getJson($, cfg, '/mcp/v1/usage/capabilities/')
+    caps = r.status === 200 ? (r.body as Caps) : {}
+  } catch {
+    return failed($, live)
+  }
+  if (caps.usage_events !== 1 || typeof caps.account_id !== 'string') {
+    live.problem = "This Parallel Hours server doesn't accept usage events yet. Records wait."
+    return false
+  }
+  const known = (await $.store.get('account_id')) as string | undefined
+  if (known === undefined) await $.store.set('account_id', caps.account_id)
+  else if (known !== caps.account_id) {
+    live.problem = 'The token belongs to a different Parallel Hours account than the one these records were made for. They are held, not sent.'
+    return false
+  }
+  if (typeof caps.max_age_days === 'number') await $.store.set('max_age_days', caps.max_age_days)
+  const batch = typeof caps.max_batch === 'number' && caps.max_batch > 0 ? Math.min(caps.max_batch, 500) : 100
+  live.problem = undefined
+
+  let waiting = false
+  const now = await $.clock.now()
+  for (const l of ready) {
+    const outcome = await sendTimer($, live, cfg, l, pending, batch)
+    if (outcome === 'stop') return true
+    // Poll quickly only in the first hour after the stop; after that the loop's pace.
+    if (outcome === 'wait' && now - (l.stopped_at ?? 0) < 60 * MINUTE) waiting = true
+  }
+  live.backoff = 0
+  return waiting
+}
+
+async function failed($: EngineInterface, live: Live): Promise<boolean> {
+  await bump($, { failed: 1 })
+  live.backoff = Math.min(MAX_BACKOFF_MS, live.backoff > 0 ? live.backoff * 2 : 2 * MINUTE)
+  return true
+}
+
+async function sendTimer($: EngineInterface, live: Live, cfg: Config, l: Link, pending: Map<string, Pending>, batch: number): Promise<'done' | 'wait' | 'stop'> {
+  let timer: { status: number; body: Record<string, unknown> }
+  try {
+    timer = await getJson($, cfg, `/mcp/v1/timers/${encodeURIComponent(l.timer_id)}/`)
+  } catch {
+    await failed($, live)
+    return 'stop'
+  }
+  if (timer.status === 404) {
+    await $.store.delete(linkKey(l.session_id, l.timer_id)) // its records become unassigned
+    return 'done'
+  }
+  if (timer.status === 401 || timer.status === 403) {
+    live.problem = 'Parallel Hours refused the token. Nothing is sent.'
+    return 'stop'
+  }
+  const start = Date.parse(String(timer.body.start_time ?? ''))
+  const end = Date.parse(String(timer.body.end_time ?? ''))
+  if (timer.status !== 200 || !Number.isFinite(start)) {
+    await failed($, live)
+    return 'stop'
+  }
+  if (!Number.isFinite(end)) return 'wait' // the server says it's still running
+  const confirmed: Link = { ...l, stopped_at: end }
+  const mine: [string, Pending][] = []
+  for (const [k, p] of pending) {
+    if (assign(p, [l]) !== l.timer_id) continue
+    if (assign(p, [confirmed], { [l.timer_id]: start }) === l.timer_id) mine.push([k, p])
+    else {
+      await $.store.set(UNASSIGNED + p.record.event_id, p)
+      await $.store.delete(k)
+      await bump($, { unassigned: 1 })
+    }
+  }
+  mine.sort((a, b) => a[1].record.at - b[1].record.at || (a[1].record.event_id < b[1].record.event_id ? -1 : 1))
+  for (let i = 0; i < mine.length; i += batch) {
+    const chunk = mine.slice(i, i + batch)
+    const outcome = await postBatch($, live, cfg, l.timer_id, chunk)
+    if (outcome !== 'done') return outcome
+  }
+  await $.store.delete(linkKey(l.session_id, l.timer_id))
+  return 'done'
+}
+
+async function postBatch($: EngineInterface, live: Live, cfg: Config, timerId: string, chunk: [string, Pending][]): Promise<'done' | 'wait' | 'stop'> {
+  const counters = { ...ZERO_COUNTS, ...((await $.store.get('counts')) as Partial<Counts> | undefined) }
+  const body = JSON.stringify({ schema_version: 1, source: 'claude-code-mod', client_version: CLIENT_VERSION, events: chunk.map(([, p]) => toWire(p.record)), counters })
+  let res
+  try {
+    res = await $.http.fetch(`${cfg.baseUrl}/mcp/v1/timers/${encodeURIComponent(timerId)}/usage-events/`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json' },
+      body,
+      timeoutMs: 15_000,
+    })
+  } catch {
+    await failed($, live)
+    return 'stop'
+  }
+  if (res.status === 409) return 'wait'
+  if (res.status === 401 || res.status === 403) {
+    live.problem = 'Parallel Hours refused the token. Nothing is sent.'
+    return 'stop'
+  }
+  if (res.status !== 200) {
+    await failed($, live)
+    return 'stop'
+  }
+  let results: { event_id?: unknown; status?: unknown }[] = []
+  try {
+    results = ((JSON.parse(res.text) as { results?: unknown }).results ?? []) as typeof results
+  } catch {
+    results = []
+  }
+  const byId = new Map(results.map((r) => [String(r.event_id), String(r.status)]))
+  for (const [k, p] of chunk) {
+    const status = byId.get(p.record.event_id)
+    if (status === 'saved' || status === 'duplicate') {
+      await $.store.delete(k)
+      await bump($, { sent: 1 })
+    } else if (status === 'conflict') {
+      await $.store.delete(k)
+      await bump($, { conflicts: 1 })
+    } else if (status === 'rejected') {
+      await $.store.delete(k)
+      await bump($, { unavailable: 1 })
+    }
+    // No result: it stays waiting and goes in a later batch.
+  }
+  return 'done'
 }
 
 async function linkTimer($: EngineInterface, input: Record<string, unknown>): Promise<string> {
@@ -80,9 +361,10 @@ async function registerTools($: EngineInterface) {
   })
 }
 
-async function serveTool($: EngineInterface, kind: 'link' | 'unlink', input: Record<string, unknown>) {
+async function serveTool($: EngineInterface, live: Live, options: Readonly<Record<string, unknown>>, kind: 'link' | 'unlink', input: Record<string, unknown>) {
   try {
     const text = kind === 'link' ? await linkTimer($, input) : await unlinkTimer($, input)
+    if (kind === 'unlink') kick($, live, options)
     return { result: { text } }
   } catch (err) {
     return { deny: err instanceof Error ? err.message : 'failed' }
@@ -97,23 +379,31 @@ async function statusText($: EngineInterface, live: Live, options: Readonly<Reco
   const cfg = await config($, live, options)
   if (!cfg.enabled) return 'Parallel Hours usage: off. Turn it on in /plugin (parallel-powers, "Send token usage").'
   const counts = { ...ZERO_COUNTS, ...((await $.store.get('counts')) as Partial<Counts> | undefined) }
-  const waiting = (await $.store.keys()).filter((k) => k.startsWith(PENDING)).length
+  const keys = await $.store.keys()
+  const waiting = keys.filter((k) => k.startsWith(PENDING)).length
   const token = cfg.tokenSource === 'none' ? 'No Parallel Hours token: set TKPI_PAT or the token in /plugin. Nothing is sent.' : `Token from ${cfg.tokenSource}.`
   return [
     'Parallel Hours usage: on.',
     token,
+    ...(live.problem ? [live.problem] : []),
     `Recorded ${counts.recorded}, sent ${counts.sent}, waiting ${waiting}, unavailable ${counts.unavailable}, unassigned ${counts.unassigned}, failed sends ${counts.failed}, conflicts ${counts.conflicts}, errors ${counts.hook_errors}.`,
   ].join('\n')
 }
 
 export const register: Register = (on, options) => {
-  const live: Live = { cfg: undefined, lastModel: 'unknown' }
+  const live: Live = { cfg: undefined, lastModel: 'unknown', sending: false, again: false, looping: false, polling: false, backoff: 0, problem: undefined }
 
   on('session.start', async ($, e, next) => {
     const res = await next(e)
     try {
       await $.command.register({ name: COMMAND, description: 'Show what parallel-powers has recorded and sent to Parallel Hours' })
-      if ((await config($, live, options)).enabled) await registerTools($)
+      if ((await config($, live, options)).enabled) {
+        if (!live.looping) {
+          live.looping = true
+          loop($, live, options, 0) // send anything an earlier session left waiting
+        }
+        await registerTools($)
+      }
     } catch {
       // A missing command or tool never stops the session.
     }
@@ -125,8 +415,8 @@ export const register: Register = (on, options) => {
     return { text, isTextDisplayOnly: true }
   })
 
-  on('tool.run', { tool: 'mcp__parallel-powers__parallelhours_usage_link' }, async ($, e) => serveTool($, 'link', e as unknown as Record<string, unknown>))
-  on('tool.run', { tool: 'mcp__parallel-powers__parallelhours_usage_unlink' }, async ($, e) => serveTool($, 'unlink', e as unknown as Record<string, unknown>))
+  on('tool.run', { tool: 'mcp__parallel-powers__parallelhours_usage_link' }, async ($, e) => serveTool($, live, options, 'link', e as unknown as Record<string, unknown>))
+  on('tool.run', { tool: 'mcp__parallel-powers__parallelhours_usage_unlink' }, async ($, e) => serveTool($, live, options, 'unlink', e as unknown as Record<string, unknown>))
 
   on('turn.step', async function* ($, e, next) {
     const r = yield* next(e)
@@ -140,7 +430,10 @@ export const register: Register = (on, options) => {
         const model = String(r.usage.model ?? '')
         if (category === 'main' && model) live.lastModel = model
         const usage = r.usage
-        safely($, () => keep($, usage, category, model))
+        safely($, async () => {
+          await keep($, usage, category, model)
+          kick($, live, options)
+        })
       }
     } catch {
       void bump($, { hook_errors: 1 })

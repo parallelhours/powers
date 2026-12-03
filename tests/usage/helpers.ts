@@ -111,7 +111,7 @@ export async function step($: Engine, agentId?: string, turnId = 't1', index = 0
 }
 
 export function pending(store: Map<string, unknown>) {
-  return [...store].filter(([k]) => k.startsWith('pending:')).map(([, v]) => v as { record: Record<string, unknown>; session_id: string })
+  return [...store].filter(([k]) => k.startsWith('pending:') || k.startsWith('unassigned:')).map(([, v]) => v as { record: Record<string, unknown>; session_id: string })
 }
 
 export const ENABLED = { enabled: true } as const
