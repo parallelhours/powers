@@ -22,10 +22,9 @@ skills/                          # Claude Code skills (namespaced; user- or agen
   session-start/SKILL.md         #   Start a tracked dev session
   session-end/SKILL.md           #   End a tracked dev session
 hooks/                           # Hook scripts and configuration
-  hooks.json                     #   Hook registration (SessionStart, PreToolUse, UserPromptSubmit, Stop)
+  hooks.json                     #   Hook registration (SessionStart, PreToolUse, UserPromptSubmit)
   session_start_timer_check.py   #   Warns if no timer is running at session start
   prompt_counter.py              #   Auto-increments prompt_count on user prompts
-  stop_token_logger.py           #   Logs token usage from transcript on session stop
   pre-commit-lint.sh             #   Runs ruff lint before git commit
 .opencode/                       # OpenCode plugin
   plugins/parallel-powers.js     #   JS plugin (hook equivalents)
@@ -59,7 +58,7 @@ Skills are available via the `skill` tool. If OpenCode doesn't discover them aut
 ### Skill vs hook model
 
 - **Skills** (`skills/`) define multi-step workflows that Claude/OpenCode executes — checking git state, calling MCP tools, creating branches, starting timers. The user can run them as slash commands, and the agent can run them when asked (e.g. "start a session for #12").
-- **Hooks** (`hooks/`) fire automatically on session events — warn on missing timer at startup, count prompts on each user message, log tokens on stop. These run as background scripts, invisible to the agent.
+- **Hooks** (`hooks/`) fire automatically on session events — warn on missing timer at startup, count prompts on each user message (token logging is temporarily off; see #19). These run as background scripts, invisible to the agent.
 - Both can use **MCP tools** (the skills call parallelhours MCP tools directly; hooks use the REST API).
 
 ### Requirements

@@ -1,0 +1,58 @@
+# Copyright (c) 2026 Parallel Hours LLC — PolyForm Noncommercial 1.0.0
+"""Shipped docs and skills must not claim tokens are logged automatically (#19)."""
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parent.parent
+DOCS = ["README.md", "AGENTS.md", "CLAUDE.md",
+        "skills/session-start/SKILL.md", ".opencode/skills/session-start/SKILL.md",
+        "skills/session-end/SKILL.md", ".opencode/skills/session-end/SKILL.md"]
+SESSION_START = DOCS[3:5]
+SESSION_END = DOCS[5:7]
+BANNED = ["log tokens on stop", "logs token usage from transcript", "stop_token_logger",
+          "subagent_stop_token_logger", "SubagentStop hook", "All AI usage data is captured by hooks"]
+NO_AUTO_TOKENS = "This doesn't record tokens automatically"
+
+
+def shipped_files() -> list[Path]:
+    return [REPO / d for d in DOCS] + sorted(p for p in (REPO / "hooks").iterdir() if p.is_file())
+
+
+UPGRADE_NOTE = "## Upgrading to v1.4.8"
+
+
+def claim_text(f: Path) -> str:
+    """The file's text, minus the README upgrade note, which names the old scripts on purpose."""
+    text = f.read_text()
+    if f.name == "README.md" and UPGRADE_NOTE in text:
+        start = text.index(UPGRADE_NOTE)
+        end = text.find("\n## ", start + len(UPGRADE_NOTE))
+        text = text[:start] + (text[end:] if end != -1 else "")
+    return text
+
+
+def test_no_shipped_file_claims_automatic_tokens():
+    hits = [(str(f.relative_to(REPO)), phrase) for f in shipped_files()
+            for phrase in BANNED if phrase.lower() in claim_text(f).lower()]
+    assert hits == []
+
+
+def test_upgrade_note_exclusion_keeps_the_rest_of_the_readme():
+    readme = claim_text(REPO / "README.md")
+    assert UPGRADE_NOTE not in readme and "## Components" in readme
+
+
+@pytest.mark.parametrize("doc", SESSION_END)
+def test_session_end_reports_tokens_unavailable(doc):
+    assert "Tokens:     unavailable" in (REPO / doc).read_text()
+
+
+@pytest.mark.parametrize("doc", SESSION_START)
+def test_session_start_says_subagent_timers_record_no_tokens(doc):
+    assert NO_AUTO_TOKENS in (REPO / doc).read_text()
+
+
+def test_readme_has_upgrade_note():
+    readme = (REPO / "README.md").read_text()
+    assert UPGRADE_NOTE in readme and "unavailable, not zero" in readme

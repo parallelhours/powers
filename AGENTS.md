@@ -25,10 +25,9 @@ skills/                          # Skills (shared — Claude Code, Codex, OpenCo
   github-burndown/SKILL.md       #   Burndown chart from GitHub issues
   github-sprint-board/SKILL.md   #   Sprint board from GitHub issues
 hooks/                           # Hook scripts and configuration (shared — Claude Code, Codex)
-  hooks.json                     #   Hook registration (SessionStart, PreToolUse, UserPromptSubmit, Stop)
+  hooks.json                     #   Hook registration (SessionStart, PreToolUse, UserPromptSubmit)
   session_start_timer_check.py   #   Warns if no timer is running at session start
   prompt_counter.py              #   Auto-increments prompt_count on user prompts
-  stop_token_logger.py           #   Logs token usage from transcript on session stop
   pre-commit-lint.sh             #   Runs ruff lint before git commit
 .opencode/                       # OpenCode plugin
   plugins/parallel-powers.js     #   JS plugin (hook equivalents)
@@ -40,7 +39,7 @@ hooks/                           # Hook scripts and configuration (shared — Cl
 ### Skill vs hook model
 
 - **Skills** (`skills/`) define multi-step workflows the agent executes — checking git state, calling MCP tools, creating branches, starting timers. Invoked explicitly by the user.
-- **Hooks** (`hooks/`) fire automatically on session events — warn on missing timer at startup, count prompts on each message, log tokens on stop. Run as background scripts, invisible to the agent.
+- **Hooks** (`hooks/`) fire automatically on session events — warn on missing timer at startup, count prompts on each message (token logging is temporarily off; see #19). Run as background scripts, invisible to the agent.
 - Both can use **MCP tools** (skills call parallelhours MCP tools directly; hooks use the REST API).
 
 ### Installation

@@ -203,17 +203,9 @@ Stop with: /parallel-powers:session-end
 
 ---
 
-## Subagent token tracking — two patterns
+## Subagent timer pattern
 
-### Pattern A: Hook-based (passive, automatic)
-
-The `SubagentStop` hook fires automatically after each subagent finishes. It parses the subagent's isolated transcript and logs tokens with `mode="subagent"` to the active timer found via `session_id`. **No action required from the subagent.**
-
-This is the default for simple subagents that don't need separate timer visibility or LOC tracking.
-
-### Pattern B: Timer-based (explicit, for LOC and concurrent tracking)
-
-Use this when you need each subagent's work in a separate timer record (e.g., for LOC attribution or independent KPI visibility).
+Use this when you need each subagent's work in a separate timer record (e.g., for LOC attribution or independent KPI visibility). This doesn't record tokens automatically: automatic token logging is temporarily off (see #19).
 
 **Main agent responsibility — include in every subagent prompt:**
 ```
@@ -232,8 +224,6 @@ At the END of your work, call:
                    model_id="<your model ID>", estimated_ai_min=<your elapsed minutes>,
                    notes="Subagent: <what you did>")
 ```
-
-Note: when a subagent uses Pattern B, the SubagentStop hook will also fire and attempt to log the same tokens to the main timer. This produces a small double-count for the session; use Pattern B only when the separate timer record is worth it.
 
 **LOC Tracking for Subagents:**
 - Include `loc_added` and `loc_deleted` in your `stop_timer` call if you generated code
