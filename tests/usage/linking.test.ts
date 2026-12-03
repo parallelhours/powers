@@ -98,3 +98,13 @@ test('the tools are registered when enabled', { options: ENABLED }, async ($, on
   await start($)
   expect(registered.sort()).toEqual(['parallelhours_usage_link', 'parallelhours_usage_unlink'])
 })
+
+// A real session validates an MCP tool's result as a string, an array or nothing; the kit doesn't.
+test('link and unlink answer with plain text', { options: ENABLED }, async ($, on) => {
+  world(on)
+  await start($)
+  const a = (await link($, 'T1')) as { result?: unknown }
+  const b = (await unlink($, 'T1', new Date(2_000_000).toISOString())) as { result?: unknown }
+  expect(typeof a.result).toBe('string')
+  expect(typeof b.result).toBe('string')
+})

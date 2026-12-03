@@ -393,7 +393,7 @@ async function serveTool($: EngineInterface, live: Live, options: Readonly<Recor
     const text = kind === 'link' ? await linkTimer($, input) : await unlinkTimer($, input)
     if (kind === 'link') live.unlinked = false
     if (kind === 'unlink') kick($, live, options)
-    return { result: { text } }
+    return { result: text }
   } catch (err) {
     return { deny: err instanceof Error ? err.message : 'failed' }
   }
