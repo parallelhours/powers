@@ -29,6 +29,7 @@ type Live = {
   looping: boolean
   polling: boolean
   backoff: number
+  retryAt: number
   problem: string | undefined
   unreachable: boolean
   unlinked: boolean
@@ -206,6 +207,7 @@ async function flushOnce($: EngineInterface, live: Live, options: Readonly<Recor
     return false
   }
   if (ready.length === 0) return false
+  if ((await $.clock.now()) < live.retryAt) return true // backing off after a failure
 
   let caps: Caps
   try {
@@ -238,6 +240,7 @@ async function flushOnce($: EngineInterface, live: Live, options: Readonly<Recor
     if (outcome === 'wait' && now - (l.stopped_at ?? 0) < 60 * MINUTE) waiting = true
   }
   live.backoff = 0
+  live.retryAt = 0
   return waiting
 }
 
@@ -245,6 +248,7 @@ async function failed($: EngineInterface, live: Live): Promise<boolean> {
   live.unreachable = true
   await bump($, { failed: 1 })
   live.backoff = Math.min(MAX_BACKOFF_MS, live.backoff > 0 ? live.backoff * 2 : 2 * MINUTE)
+  live.retryAt = (await $.clock.now()) + live.backoff
   return true
 }
 
@@ -432,7 +436,7 @@ async function statusText($: EngineInterface, live: Live, options: Readonly<Reco
 }
 
 export const register: Register = (on, options) => {
-  const live: Live = { cfg: undefined, lastModel: 'unknown', sending: false, again: false, looping: false, polling: false, backoff: 0, problem: undefined, unreachable: false, unlinked: false, conflicts: 0, unavailable: 0, shown: undefined }
+  const live: Live = { cfg: undefined, lastModel: 'unknown', sending: false, again: false, looping: false, polling: false, backoff: 0, retryAt: 0, problem: undefined, unreachable: false, unlinked: false, conflicts: 0, unavailable: 0, shown: undefined }
 
   on('session.start', async ($, e, next) => {
     const res = await next(e)

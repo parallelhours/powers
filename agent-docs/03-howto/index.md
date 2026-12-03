@@ -24,3 +24,4 @@ Task-oriented guides for accomplishing specific goals.
 | [Setup Issue Labels](setup-issue-labels.md) | Configure GitHub issue labels for agile metadata |
 | [Add a New MCP](add-new-mcp.md) | Add an optionally installable MCP server to the framework |
 | [Create a Release](create-a-release.md) | Create a GitHub release for a new version tag |
+| [Report Token Usage](token-usage.md) | Turn Claude Code token usage reporting on or off, and what it records |
