@@ -42,7 +42,7 @@ export type World = {
 
 export function world(
   on: On,
-  opts: { env?: Record<string, string>; router?: Router; seed?: Record<string, unknown>; now?: number; window?: number; storeFails?: boolean; compactUsage?: ModelUsage } = {},
+  opts: { env?: Record<string, string>; router?: Router; seed?: Record<string, unknown>; now?: number; window?: number; storeFails?: boolean; compactUsage?: ModelUsage; registered?: string[] } = {},
 ): World {
   const sent: Sent[] = []
   const status: string[] = []
@@ -64,6 +64,12 @@ export function world(
   })
   on('store.keys', () => ({ value: [...store.keys()] }))
   on('session.start', (_$, e) => ({ cwd: (e as { cwd: string }).cwd }))
+  on('tool.register', (_$, e) => {
+    const name = (e as { name: string }).name
+    opts.registered?.push(name)
+    return { value: { tool: `mcp__parallel-powers__${name}` } }
+  })
+  on('command.register', (_$, e) => ({ value: { command: (e as { name: string }).name } }))
   on('session.id', () => ({ value: session }))
   on('session.usage', () => ({ value: { startedAt: 0, context: { window: opts.window ?? 1_000_000 }, rateLimits: [] } }))
   on('ui.status', (_$, e) => {
@@ -116,4 +122,19 @@ export async function compact($: Engine) {
 
 export async function usageCommand($: Engine) {
   return JSON.stringify(await $.command.run({ command: 'parallelhours-usage', args: '' } as never))
+}
+
+export const LINK_TOOL = 'mcp__parallel-powers__parallelhours_usage_link'
+export const UNLINK_TOOL = 'mcp__parallel-powers__parallelhours_usage_unlink'
+
+export async function link($: Engine, timer_id: string) {
+  return $.tool.run({ tool: LINK_TOOL, tool_use_id: `u-${timer_id}`, timer_id } as never)
+}
+
+export async function unlink($: Engine, timer_id: string, stopped_at: string) {
+  return $.tool.run({ tool: UNLINK_TOOL, tool_use_id: `s-${timer_id}`, timer_id, stopped_at } as never)
+}
+
+export function links(store: Map<string, unknown>) {
+  return [...store].filter(([k]) => k.startsWith('link:')).map(([, v]) => v as { session_id: string; timer_id: string; linked_at: number; stopped_at?: number })
 }

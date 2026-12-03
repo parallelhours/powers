@@ -4,10 +4,12 @@
 // subagent. Never reads prompts, answers, tool calls or messages.
 // Copyright (c) 2026 Parallel Hours LLC. PolyForm Noncommercial 1.0.0.
 import type { EngineInterface, Register } from 'claude-code'
-import { type Category, type Config, type Counts, type Pending, type UsageLike, ZERO_COUNTS, resolveConfig, toRecord } from './record'
+import { type Category, type Config, type Counts, type Link, type Pending, type UsageLike, ZERO_COUNTS, isTimerId, linkKey, resolveConfig, toRecord } from './record'
 
 const PENDING = 'pending:'
 const COMMAND = 'parallelhours-usage'
+const LINK = 'parallelhours_usage_link'
+const UNLINK = 'parallelhours_usage_unlink'
 
 type Live = { cfg: Config | undefined; lastModel: string }
 
@@ -47,6 +49,46 @@ async function keep($: EngineInterface, u: UsageLike, category: Category, model:
   await bump($, { recorded: 1 })
 }
 
+async function linkTimer($: EngineInterface, input: Record<string, unknown>): Promise<string> {
+  if (!isTimerId(input.timer_id)) throw new Error('timer_id must be a Parallel Hours timer ID')
+  const l: Link = { session_id: await $.session.id(), timer_id: input.timer_id, linked_at: await $.clock.now() }
+  await $.store.set(linkKey(l.session_id, l.timer_id), l)
+  return `Token usage from this session is now linked to timer ${l.timer_id}.`
+}
+
+async function unlinkTimer($: EngineInterface, input: Record<string, unknown>): Promise<string> {
+  if (!isTimerId(input.timer_id)) throw new Error('timer_id must be a Parallel Hours timer ID')
+  const key = linkKey(await $.session.id(), input.timer_id)
+  const l = (await $.store.get(key)) as Link | undefined
+  if (!l) return `This session has no link to timer ${input.timer_id}; nothing changed.`
+  const parsed = typeof input.stopped_at === 'string' ? Date.parse(input.stopped_at) : NaN
+  l.stopped_at = Number.isFinite(parsed) ? parsed : await $.clock.now()
+  await $.store.set(key, l)
+  return `Timer ${l.timer_id} stopped; its token usage will be sent.`
+}
+
+async function registerTools($: EngineInterface) {
+  await $.tool.register({
+    name: LINK,
+    description: 'parallel-powers: link this Claude Code session\'s token usage to a Parallel Hours timer. Call right after start_timer with the timer_id it returned.',
+    inputSchema: { type: 'object', properties: { timer_id: { type: 'string' } }, required: ['timer_id'], additionalProperties: false },
+  })
+  await $.tool.register({
+    name: UNLINK,
+    description: 'parallel-powers: tell the usage recorder a Parallel Hours timer stopped. Call right after stop_timer with the timer_id and the stop time (ISO 8601).',
+    inputSchema: { type: 'object', properties: { timer_id: { type: 'string' }, stopped_at: { type: 'string' } }, required: ['timer_id', 'stopped_at'], additionalProperties: false },
+  })
+}
+
+async function serveTool($: EngineInterface, kind: 'link' | 'unlink', input: Record<string, unknown>) {
+  try {
+    const text = kind === 'link' ? await linkTimer($, input) : await unlinkTimer($, input)
+    return { result: { text } }
+  } catch (err) {
+    return { deny: err instanceof Error ? err.message : 'failed' }
+  }
+}
+
 function safely($: EngineInterface, work: () => Promise<void>) {
   void work().catch(() => bump($, { hook_errors: 1 }))
 }
@@ -71,8 +113,9 @@ export const register: Register = (on, options) => {
     const res = await next(e)
     try {
       await $.command.register({ name: COMMAND, description: 'Show what parallel-powers has recorded and sent to Parallel Hours' })
+      if ((await config($, live, options)).enabled) await registerTools($)
     } catch {
-      // A missing command never stops the session.
+      // A missing command or tool never stops the session.
     }
     return res
   })
@@ -81,6 +124,9 @@ export const register: Register = (on, options) => {
     const text = await statusText($, live, options).catch(() => 'Parallel Hours usage: the status could not be read.')
     return { text, isTextDisplayOnly: true }
   })
+
+  on('tool.run', { tool: 'mcp__parallel-powers__parallelhours_usage_link' }, async ($, e) => serveTool($, 'link', e as unknown as Record<string, unknown>))
+  on('tool.run', { tool: 'mcp__parallel-powers__parallelhours_usage_unlink' }, async ($, e) => serveTool($, 'unlink', e as unknown as Record<string, unknown>))
 
   on('turn.step', async function* ($, e, next) {
     const r = yield* next(e)

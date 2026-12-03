@@ -115,3 +115,31 @@ export function isAllowedUrl(url: string): boolean {
     return false
   }
 }
+
+// A Claude Code session linked to a Parallel Hours timer by the session skills.
+export type Link = { session_id: string; timer_id: string; linked_at: number; stopped_at?: number }
+
+// The timer a record belongs to, or undefined (unassigned). A record belongs to
+// a link of its own session when it finished at or after the link's start (the
+// later of `linked_at` and the timer's start) and before the stop. Never falls
+// back to another session's timer.
+export function assign(p: Pending, links: readonly Link[], timerStarts: Readonly<Record<string, number>> = {}): string | undefined {
+  const at = p.record.at
+  for (const l of links) {
+    if (l.session_id !== p.session_id) continue
+    const from = Math.max(l.linked_at, timerStarts[l.timer_id] ?? -Infinity)
+    if (at < from) continue
+    if (l.stopped_at !== undefined && at >= l.stopped_at) continue
+    return l.timer_id
+  }
+  return undefined
+}
+
+export function linkKey(sessionId: string, timerId: string): string {
+  return `link:${sessionId}:${timerId}`
+}
+
+// Timer IDs are UUIDs from Parallel Hours; refuse anything that couldn't be one.
+export function isTimerId(v: unknown): v is string {
+  return typeof v === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(v)
+}
