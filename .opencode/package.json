@@ -1,6 +1,6 @@
 {
   "name": "powers",
-  "version": "1.4.7",
+  "version": "1.4.8",
   "dependencies": {
     "@opencode-ai/plugin": "1.14.40"
   }
