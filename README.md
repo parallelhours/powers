@@ -1,6 +1,16 @@
 # parallel-powers
 
-Human-in-the-loop framework for agentic-assisted product development. Adds session management skills, automated hooks, and MCP servers that give coding agents time tracking and workflow powers — useful for anyone whose agentic workflow needs structured session start/end, prompt counting, and token logging against a time-tracking backend.
+Human-in-the-loop framework for agentic-assisted product development. Adds session management skills, automated hooks, and MCP servers that give coding agents time tracking and workflow powers — useful for anyone whose agentic workflow needs structured session start/end and prompt counting against a time-tracking backend. (Automatic token logging is temporarily off; see [#19](https://github.com/parallelhours/powers/issues/19).)
+
+## Upgrading to v1.4.8
+
+v1.4.8 turns off automatic token logging for Claude Code and Codex. The old token hooks could send inflated token counts, and could send them to the wrong timer. See [#19](https://github.com/parallelhours/powers/issues/19). A more reliable replacement is planned. OpenCode's automatic token counts aren't available either, until a separate fix.
+
+- **Update, then restart.** Check that v1.4.8 is installed, then restart every open Claude Code session, and Codex if you use it. Codex may ask you to review the plugin's hooks again. In Claude Code, open `/hooks` and check that there are no `Stop` or `SubagentStop` hooks from parallel-powers.
+- **Remove copied hooks yourself.** If you copied `stop_token_logger.py` or `subagent_stop_token_logger.py` into your own settings or scripts, remove them. The plugin never edits your settings.
+- **Don't rely on earlier token counts.** Counts recorded by these hooks, and any cost or energy figures based on them, may be too high or on the wrong timer. This release doesn't change records that are already saved.
+- **Missing token counts mean unavailable, not zero.** Sessions recorded with v1.4.8 have no automatic token counts. This plugin can't change how Parallel Hours shows them, so if you see 0 tokens for those sessions, read it as unavailable. Prompt counting and the other hooks still work.
+- **Don't go back to v1.4.7 or earlier.** That turns the old token hooks back on. If v1.4.8 causes a problem, please open an issue instead.
 
 ## Components
 
@@ -17,10 +27,10 @@ The repo is a **Claude Code plugin**, **Codex plugin**, and **OpenCode plugin** 
 | Component | What it does |
 |-----------|-------------|
 | **Skills** (`skills/`) | Multi-step workflows, run by the user as slash commands or by the agent when asked — see full list below |
-| **Hooks** (`hooks/`) | Trigger automatically on events: warn on missing timer at startup, count prompts on each message, log tokens on stop, lint before git commit |
+| **Hooks** (`hooks/`) | Trigger automatically on events: warn on missing timer at startup, count prompts on each message, lint before git commit (token logging is temporarily off; see #19) |
 | **OpenCode plugin** (`.opencode/`) | JS plugin with equivalent hook behavior, plus skills for OpenCode's `skill` tool |
 
-#### Skills (v1.4.7)
+#### Skills (v1.4.8)
 
 | Skill | Invoke as | Description |
 |-------|-----------|-------------|
@@ -44,7 +54,7 @@ Install the parallelhours MCP separately using `mcps/installer.py` (see MCP Serv
 
 ```bash
 # From release (no clone needed):
-claude --plugin-url https://github.com/parallelhours/powers/releases/download/v1.4.7/parallel-powers.zip
+claude --plugin-url https://github.com/parallelhours/powers/releases/download/v1.4.8/parallel-powers.zip
 
 # Or from a local clone:
 claude --plugin-dir /path/to/powers
@@ -61,6 +71,8 @@ codex plugin marketplace add parallelhours/powers
 ```
 
 Then inside a session: `/plugin install parallel-powers`
+
+Codex runs a plugin's hooks only after you approve them. Open `/hooks`, review and approve the parallel-powers hooks, then start a new thread. Codex asks again when the plugin's hooks change, for example after an update.
 
 Skills are available via the `$` mention or `/skills` picker.
 

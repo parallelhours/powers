@@ -204,7 +204,7 @@ Stop with: /parallel-powers:session-end
 
 ## Subagent timer pattern
 
-When the main agent dispatches parallel subagents (via `superpowers:dispatching-parallel-agents`), each subagent should track its own time so overlapping AI work is captured correctly.
+When the main agent dispatches parallel subagents (via `superpowers:dispatching-parallel-agents`), each subagent should track its own time so overlapping AI work is captured correctly. This doesn't record tokens automatically: automatic token logging is temporarily off (see #19).
 
 **Main agent responsibility — include in every subagent prompt:**
 ```

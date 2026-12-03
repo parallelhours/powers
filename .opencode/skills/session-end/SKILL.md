@@ -63,7 +63,7 @@ Call `get_active_timers()`.
 ### 2 — Gather session details
 
 #### Autonomous mode (default)
-Skip all prompts. All AI usage data is captured by hooks:
+Skip all prompts. Prompts are counted by hooks. Token counts are temporarily unavailable (see #19):
 - **prompt_count**: already auto-incremented on the timer by the `UserPromptSubmit` hook — pass `0` to `stop_timer`. The server keeps the accumulated count when `prompt_count` is 0 or missing, and a positive value can only raise it, never lower it
 - **estimated_ai_min**: full `elapsed_minutes` (session was fully AI-driven)
 - **model_id**: the model ID you are running as (from your system prompt, e.g. `claude-opus-5-5`)
@@ -170,6 +170,7 @@ Session ended
   Prompts:    auto-tracked  (or <count> if manual)
   AI min:     <duration_minutes> min delegated  (or manual values)
   Model:      <model_id>  (autonomous) / not logged  (manual, if skipped)
+  Tokens:     unavailable
   Code:       +<loc_added> -<loc_deleted> LOC (or "not tracked" if unavailable)
   Speedup:    <ai_speedup_ratio>x  (or "no estimate" if task not estimated)
   Focus:      <score>/10 (<qualifying_focus_minutes> qualifying min today)
