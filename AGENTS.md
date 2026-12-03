@@ -4,7 +4,8 @@ Human-in-the-loop framework for agentic-assisted product development.
 
 ## Essentials
 
-- **All documentation lives in `agent-docs/`** (Diátaxis framework) — read relevant docs before deep-diving code
+- **Public documentation lives in `agent-docs/`** (Diátaxis framework) — read relevant docs before deep-diving code
+- **Internal working docs go in `docs/`, which is gitignored and never committed.** This includes design specs, implementation plans and research notes, such as `docs/superpowers/specs/` and `docs/superpowers/plans/`. This repo is public, so only user-facing docs belong in `agent-docs/`.
 - **`agent-docs-bootstrap/`** is the template/installer — do not remove it
 - **`mcps/`** is the MCP Framework — optionally installable MCP servers managed by `mcps/installer.py`
 - Documentation must include valid YAML frontmatter per `agent-docs/12-metadata/file-structure.md`
