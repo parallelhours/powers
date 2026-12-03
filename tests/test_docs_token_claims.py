@@ -75,3 +75,10 @@ def test_readme_upgrade_note_covers_spec_points(point):
     start = readme.index(UPGRADE_NOTE)
     note = readme[start:readme.find("\n## ", start + len(UPGRADE_NOTE))]
     assert UPGRADE_POINTS[point].lower() in note.lower()
+
+
+def test_readme_codex_install_says_to_approve_hooks():
+    readme = (REPO / "README.md").read_text()
+    start = readme.index("**Codex:**")
+    section = readme[start:readme.find("**OpenCode:**", start)]
+    assert "/hooks" in section and "approve" in section.lower()

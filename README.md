@@ -72,6 +72,8 @@ codex plugin marketplace add parallelhours/powers
 
 Then inside a session: `/plugin install parallel-powers`
 
+Codex runs a plugin's hooks only after you approve them. Open `/hooks`, review and approve the parallel-powers hooks, then start a new thread. Codex asks again when the plugin's hooks change, for example after an update.
+
 Skills are available via the `$` mention or `/skills` picker.
 
 **OpenCode:**
