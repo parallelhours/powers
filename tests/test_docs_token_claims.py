@@ -11,7 +11,8 @@ DOCS = ["README.md", "AGENTS.md", "CLAUDE.md",
 SESSION_START = DOCS[3:5]
 SESSION_END = DOCS[5:7]
 BANNED = ["log tokens on stop", "logs token usage from transcript", "stop_token_logger",
-          "subagent_stop_token_logger", "SubagentStop hook", "All AI usage data is captured by hooks"]
+          "subagent_stop_token_logger", "SubagentStop hook", "All AI usage data is captured by hooks",
+          "and token logging against"]
 NO_AUTO_TOKENS = "This doesn't record tokens automatically"
 
 
@@ -56,3 +57,21 @@ def test_session_start_says_subagent_timers_record_no_tokens(doc):
 def test_readme_has_upgrade_note():
     readme = (REPO / "README.md").read_text()
     assert UPGRADE_NOTE in readme and "unavailable, not zero" in readme
+
+
+UPGRADE_POINTS = {
+    "check the installed version": "check that v1.4.8 is installed",
+    "check hooks": "`/hooks`",
+    "remove copied hooks": "copied",
+    "website can still show zero": "can't change how Parallel Hours shows",
+    "don't downgrade": "Don't go back to v1.4.7",
+    "OpenCode status": "OpenCode",
+}
+
+
+@pytest.mark.parametrize("point", UPGRADE_POINTS)
+def test_readme_upgrade_note_covers_spec_points(point):
+    readme = (REPO / "README.md").read_text()
+    start = readme.index(UPGRADE_NOTE)
+    note = readme[start:readme.find("\n## ", start + len(UPGRADE_NOTE))]
+    assert UPGRADE_POINTS[point].lower() in note.lower()

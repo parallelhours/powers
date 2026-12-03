@@ -1,15 +1,15 @@
 # parallel-powers
 
-Human-in-the-loop framework for agentic-assisted product development. Adds session management skills, automated hooks, and MCP servers that give coding agents time tracking and workflow powers — useful for anyone whose agentic workflow needs structured session start/end, prompt counting, and token logging against a time-tracking backend.
+Human-in-the-loop framework for agentic-assisted product development. Adds session management skills, automated hooks, and MCP servers that give coding agents time tracking and workflow powers — useful for anyone whose agentic workflow needs structured session start/end and prompt counting against a time-tracking backend. (Automatic token logging is temporarily off; see [#19](https://github.com/parallelhours/powers/issues/19).)
 
 ## Upgrading to v1.4.8
 
-v1.4.8 turns off automatic token logging for Claude Code and Codex. The old token hooks could send inflated token counts, and could send them to the wrong timer. See [#19](https://github.com/parallelhours/powers/issues/19). A more reliable replacement is planned.
+v1.4.8 turns off automatic token logging for Claude Code and Codex. The old token hooks could send inflated token counts, and could send them to the wrong timer. See [#19](https://github.com/parallelhours/powers/issues/19). A more reliable replacement is planned. OpenCode's automatic token counts aren't available either, until a separate fix.
 
-- **Update, then restart.** Restart every open Claude Code session, and Codex if you use it. In Claude Code, open `/hooks` and check that there are no `Stop` or `SubagentStop` hooks from parallel-powers.
+- **Update, then restart.** Check that v1.4.8 is installed, then restart every open Claude Code session, and Codex if you use it. Codex may ask you to review the plugin's hooks again. In Claude Code, open `/hooks` and check that there are no `Stop` or `SubagentStop` hooks from parallel-powers.
 - **Remove copied hooks yourself.** If you copied `stop_token_logger.py` or `subagent_stop_token_logger.py` into your own settings or scripts, remove them. The plugin never edits your settings.
 - **Don't rely on earlier token counts.** Counts recorded by these hooks, and any cost or energy figures based on them, may be too high or on the wrong timer. This release doesn't change records that are already saved.
-- **Missing token counts mean unavailable, not zero.** Sessions recorded with v1.4.8 have no automatic token counts. Prompt counting and the other hooks still work.
+- **Missing token counts mean unavailable, not zero.** Sessions recorded with v1.4.8 have no automatic token counts. This plugin can't change how Parallel Hours shows them, so if you see 0 tokens for those sessions, read it as unavailable. Prompt counting and the other hooks still work.
 - **Don't go back to v1.4.7 or earlier.** That turns the old token hooks back on. If v1.4.8 causes a problem, please open an issue instead.
 
 ## Components
