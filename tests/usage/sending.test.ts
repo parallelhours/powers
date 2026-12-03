@@ -211,3 +211,25 @@ test('no token sends nothing', { options: ENABLED }, async ($, on) => {
   await w.clock.advance(120_000)
   expect(w.sent).toEqual([])
 })
+
+test('a timer stopped elsewhere is sent without session-end', { options: ON }, async ($, on) => {
+  const srv = fakeServer()
+  const w = world(on, { env: ENV, router: srv.router })
+  srv.timers.T1 = { start_time: iso(T0 - 1000), end_time: null }
+  await workedSession($, w, 2)
+  srv.timers.T1.end_time = iso(T0 + 60_000) // stopped on the website; no unlink
+  await w.clock.advance(20 * 60_000)
+  expect(srv.posts.length).toBe(1)
+  expect(srv.posts[0]!.body.events.length).toBe(2)
+  expect(pending(w.store)).toEqual([])
+})
+
+test('while the linked timer runs, the server is asked at most every 15 minutes', { options: ON }, async ($, on) => {
+  const srv = fakeServer()
+  const w = world(on, { env: ENV, router: srv.router })
+  srv.timers.T1 = { start_time: iso(T0 - 1000), end_time: null }
+  await workedSession($, w)
+  await w.clock.advance(60 * 60_000)
+  expect(w.sent.filter((r) => r.url.endsWith('/timers/T1/')).length).toBeLessThanOrEqual(5)
+  expect(srv.posts).toEqual([])
+})

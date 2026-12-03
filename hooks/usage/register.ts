@@ -30,6 +30,7 @@ type Live = {
   polling: boolean
   backoff: number
   retryAt: number
+  checkedAt: Record<string, number> // when an open link's timer was last asked about
   problem: string | undefined
   unreachable: boolean
   unlinked: boolean
@@ -196,8 +197,16 @@ async function flush($: EngineInterface, live: Live, options: Readonly<Record<st
 async function flushOnce($: EngineInterface, live: Live, options: Readonly<Record<string, unknown>>): Promise<boolean> {
   const cfg = await config($, live, options)
   if (!cfg.enabled) return false
-  const { pending, links } = await tidy($, live, await $.clock.now())
-  const ready = links.filter((l) => l.stopped_at !== undefined && [...pending.values()].some((p) => assign(p, [l]) === l.timer_id))
+  const now = await $.clock.now()
+  const { pending, links } = await tidy($, live, now)
+  // A link is ready when session-end said its timer stopped, or, for a link
+  // still open (timer stopped on the website, or no session-end), every 15
+  // minutes, to ask the server whether it stopped.
+  const ready = links.filter(
+    (l) =>
+      [...pending.values()].some((p) => assign(p, [l]) === l.timer_id) &&
+      (l.stopped_at !== undefined || now - (live.checkedAt[l.timer_id] ?? l.linked_at) >= IDLE_MS),
+  )
   for (const l of links) {
     if (l.stopped_at !== undefined && !ready.includes(l)) await $.store.delete(linkKey(l.session_id, l.timer_id))
   }
@@ -232,8 +241,8 @@ async function flushOnce($: EngineInterface, live: Live, options: Readonly<Recor
   live.unreachable = false
 
   let waiting = false
-  const now = await $.clock.now()
   for (const l of ready) {
+    if (l.stopped_at === undefined) live.checkedAt[l.timer_id] = now
     const outcome = await sendTimer($, live, cfg, l, pending, batch)
     if (outcome === 'stop') return true
     // Poll quickly only in the first hour after the stop; after that the loop's pace.
@@ -436,7 +445,7 @@ async function statusText($: EngineInterface, live: Live, options: Readonly<Reco
 }
 
 export const register: Register = (on, options) => {
-  const live: Live = { cfg: undefined, lastModel: 'unknown', sending: false, again: false, looping: false, polling: false, backoff: 0, retryAt: 0, problem: undefined, unreachable: false, unlinked: false, conflicts: 0, unavailable: 0, shown: undefined }
+  const live: Live = { cfg: undefined, lastModel: 'unknown', sending: false, again: false, looping: false, polling: false, backoff: 0, retryAt: 0, checkedAt: {}, problem: undefined, unreachable: false, unlinked: false, conflicts: 0, unavailable: 0, shown: undefined }
 
   on('session.start', async ($, e, next) => {
     const res = await next(e)

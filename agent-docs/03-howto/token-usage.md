@@ -43,7 +43,7 @@ For each model request in a linked session, and nothing else:
 - input, output, cache read and cache write token counts (cache writes split by 5-minute and 1-hour lifetime)
 - the context window size, for main conversation requests
 
-There are **no prompts, answers, file contents, tool calls or commands** in a record. They're sent after the timer stops, to that timer only, each once.
+There are **no prompts, answers, file contents, tool calls or commands** in a record. They're sent after the timer stops, to that timer only, each once. If you stop the timer somewhere else, such as on the Parallel Hours website, or close Claude Code without `session-end`, they're sent within about 15 minutes of the next Claude Code session with reporting on.
 
 ## What isn't counted
 
