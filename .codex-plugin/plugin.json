@@ -50,17 +50,6 @@
           }
         ]
       }
-    ],
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${PLUGIN_ROOT}/hooks/stop_token_logger.py\"",
-            "async": false
-          }
-        ]
-      }
     ]
   }
 }
