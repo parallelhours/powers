@@ -1,7 +1,7 @@
 {
   "name": "parallel-powers",
-  "description": "Time tracking and session management powers for agentic development workflows. Track development time, log AI usage, and manage GitHub issues — all from within your coding agent.",
-  "version": "1.4.8",
+  "description": "Time tracking and session management powers for agentic development workflows. Track development time, log AI usage, and manage GitHub issues \u2014 all from within your coding agent.",
+  "version": "1.5.0",
   "author": {
     "name": "parallelhours"
   },
@@ -50,5 +50,25 @@
         ]
       }
     ]
+  },
+  "userConfig": {
+    "enabled": {
+      "type": "boolean",
+      "title": "Send token usage",
+      "description": "Send each model request's token counts (no content) to the Parallel Hours timer this session is linked to",
+      "default": false
+    },
+    "base_url": {
+      "type": "string",
+      "title": "Parallel Hours URL",
+      "description": "Used when TKPI_BASE_URL isn't set",
+      "default": "https://parallelhours.io"
+    },
+    "token": {
+      "type": "string",
+      "title": "Parallel Hours token",
+      "description": "Used only when TKPI_PAT isn't set",
+      "sensitive": true
+    }
   }
 }

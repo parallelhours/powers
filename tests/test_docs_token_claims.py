@@ -44,9 +44,36 @@ def test_upgrade_note_exclusion_keeps_the_rest_of_the_readme():
     assert UPGRADE_NOTE not in readme and "## Components" in readme
 
 
-@pytest.mark.parametrize("doc", SESSION_END)
-def test_session_end_reports_tokens_unavailable(doc):
-    assert "Tokens:     unavailable" in (REPO / doc).read_text()
+def test_opencode_session_end_reports_tokens_unavailable():
+    assert "Tokens:     unavailable" in (REPO / ".opencode/skills/session-end/SKILL.md").read_text()
+
+
+LINK_TOOL = "parallelhours_usage_link"
+UNLINK_TOOL = "parallelhours_usage_unlink"
+
+
+def test_claude_session_start_links_the_timer_after_starting_it():
+    text = (REPO / "skills/session-start/SKILL.md").read_text()
+    assert LINK_TOOL in text
+    assert text.index("start_timer(") < text.index(LINK_TOOL)
+
+
+def test_claude_session_end_unlinks_the_timer_after_stopping_it():
+    text = (REPO / "skills/session-end/SKILL.md").read_text()
+    assert UNLINK_TOOL in text
+    assert text.index("stop_timer(") < text.index(UNLINK_TOOL)
+    assert "Tokens:     unavailable" not in text
+
+
+@pytest.mark.parametrize("doc", [".opencode/skills/session-start/SKILL.md", ".opencode/skills/session-end/SKILL.md"])
+def test_opencode_skills_never_call_the_link_tools(doc):
+    text = (REPO / doc).read_text()
+    assert LINK_TOOL not in text and UNLINK_TOOL not in text
+
+
+@pytest.mark.parametrize("doc", ["skills/session-start/SKILL.md", "skills/session-end/SKILL.md"])
+def test_claude_skills_say_what_happens_without_the_tools(doc):
+    assert "usage isn't being recorded" in (REPO / doc).read_text()
 
 
 @pytest.mark.parametrize("doc", SESSION_START)

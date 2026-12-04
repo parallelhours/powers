@@ -1,6 +1,6 @@
 ---
 created: 2026-06-10
-updated: 2026-06-10
+updated: 2026-12-03
 labels: [howto, releases, github]
 description: Step-by-step guide for creating a GitHub release for parallel-powers.
 tags: [howto, release, github, versioning]
@@ -37,6 +37,17 @@ Update the version field in every plugin manifest and install-instruction file:
 | `README.md` | skills section header (`v1.X.Y`) and `--plugin-url` example |
 | `AGENTS.md` | `--plugin-url` example |
 | `CLAUDE.md` | `--plugin-url` example |
+
+Before committing, run the checks. There's no CI for the Claude Code mod (`hooks/usage/`), so run its checks locally with Claude Code v2.1.287 or later:
+
+```bash
+uv run --no-project --with pytest --with httpx python -m pytest -q
+uvx ruff check tests
+claude plugin validate .   # expect "Validation passed" (warnings are fine)
+claude plugin test .       # expect 0 fail
+```
+
+`claude plugin test .` runs every `*.test.ts` under the repo, including gitignored folders such as `docs/`, so keep scratch tests out of the repo or renamed.
 
 Commit these changes, open a PR, and merge to `main` **before** creating the tag and release. The tag should be created from `main` after the version bump lands.
 
