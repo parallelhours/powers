@@ -27,7 +27,7 @@ export function stepResult(usage: TurnUsage | null, turnId = 't1', index = 0): T
   }
 }
 
-export type Sent = { method: string; url: string; body: string; headers: Record<string, string> }
+export type Sent = { method: string; url: string; body: string; headers: Record<string, string>; redirect?: string }
 export type Reply = { status: number; body: unknown } | 'throw'
 export type Router = (req: Sent) => Reply
 
@@ -38,11 +38,12 @@ export type World = {
   setSession: (id: string) => void
   setUsage: (u: TurnUsage | null) => void
   status: string[]
+  keyReads: () => number
 }
 
 export function world(
   on: On,
-  opts: { env?: Record<string, string>; router?: Router; seed?: Record<string, unknown>; now?: number; window?: number; storeFails?: boolean; compactUsage?: ModelUsage; registered?: string[]; keysFail?: boolean } = {},
+  opts: { env?: Record<string, string>; router?: Router; seed?: Record<string, unknown>; now?: number; window?: number; storeFails?: boolean; compactUsage?: ModelUsage; registered?: string[]; keysFail?: boolean; onGet?: (key: string, store: Map<string, unknown>) => void } = {},
 ): World {
   const sent: Sent[] = []
   const status: string[] = []
@@ -50,8 +51,14 @@ export function world(
   const clock = mock.clock(on, { now: opts.now ?? 1_000_000 })
   let session = 'S1'
   let usage: TurnUsage | null = USAGE
+  let keyReads = 0
   mock.env(on, opts.env ?? {})
-  on('store.get', (_$, e) => ({ value: store.get((e as { key: string }).key) }))
+  on('store.get', (_$, e) => {
+    const key = (e as { key: string }).key
+    const value = store.get(key)
+    opts.onGet?.(key, store)
+    return { value }
+  })
   on('store.set', (_$, e) => {
     if (opts.storeFails) throw new Error('disk full')
     const { key, value } = e as { key: string; value: unknown }
@@ -63,6 +70,7 @@ export function world(
     return { value: undefined }
   })
   on('store.keys', () => {
+    keyReads++
     if (opts.keysFail) throw new Error('unreadable')
     return { value: [...store.keys()] }
   })
@@ -89,14 +97,14 @@ export function world(
   }))
   on('http.fetch', async (_$, e) => {
     const { url, init } = e as { url: string; init?: HttpInit }
-    const req: Sent = { method: init?.method ?? 'GET', url, body: String(init?.body ?? ''), headers: init?.headers ?? {} }
+    const req: Sent = { method: init?.method ?? 'GET', url, body: String(init?.body ?? ''), headers: init?.headers ?? {}, redirect: init?.redirect }
     sent.push(req)
     const r = (opts.router ?? (() => ({ status: 200, body: {} })))(req)
     if (r === 'throw') throw new Error('network down')
     const text = JSON.stringify(r.body)
     return { value: { status: r.status, ok: r.status >= 200 && r.status < 300, headers: {}, text } }
   })
-  return { sent, store, clock, status, setSession: (id) => (session = id), setUsage: (u) => (usage = u) }
+  return { sent, store, clock, status, keyReads: () => keyReads, setSession: (id) => (session = id), setUsage: (u) => (usage = u) }
 }
 
 export async function start($: Engine) {

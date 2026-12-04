@@ -11,7 +11,8 @@ const UNASSIGNED = 'unassigned:'
 const CLIENT_VERSION = '1.5.0'
 const MINUTE = 60_000
 const DAY = 86_400_000
-const MAX_STORED = 5000 // records waiting or unassigned
+const MAX_STORED = 5000 // records waiting, plus unassigned ones until they're folded
+const FOLD_BATCH = 500
 const UNASSIGNED_KEEP_MS = 7 * DAY
 const MAX_RETRY_DAYS = 30
 const POLL_MS = MINUTE // while a stopped timer waits to be sent
@@ -31,6 +32,7 @@ type Live = {
   backoff: number
   retryAt: number
   checkedAt: Record<string, number> // when an open link's timer was last asked about
+  nudgedAt: number // when a request last started a pass
   problem: string | undefined
   unreachable: boolean
   unlinked: boolean
@@ -73,12 +75,15 @@ async function keep($: EngineInterface, u: UsageLike, category: Category, model:
       window = undefined
     }
   }
-  const stored = (await $.store.keys()).filter((k) => k.startsWith(PENDING) || k.startsWith(UNASSIGNED)).length
-  if (stored >= MAX_STORED) {
+  const keys = await $.store.keys()
+  const waiting = keys.filter((k) => k.startsWith(PENDING)).length
+  if (waiting >= MAX_STORED) {
     await bump($, { unavailable: 1 })
     $.ui.status('Parallel Hours usage: the local store is full, so new requests aren\'t recorded. Run /parallelhours-usage.')
     return
   }
+  const spare = keys.filter((k) => k.startsWith(UNASSIGNED))
+  if (waiting + spare.length >= MAX_STORED) await foldOldest($, spare, Math.max(waiting + spare.length - MAX_STORED + 1, FOLD_BATCH))
   const pending: Pending = { record: toRecord(u, category, at, crypto.randomUUID(), model, window), session_id: await $.session.id() }
   await $.store.set(PENDING + pending.record.event_id, pending)
   await bump($, { recorded: 1 })
@@ -102,6 +107,14 @@ function kick($: EngineInterface, live: Live, options: Readonly<Record<string, u
   })
 }
 
+// Requests start at most one pass a minute; the store is read in full each pass.
+async function nudge($: EngineInterface, live: Live, options: Readonly<Record<string, unknown>>) {
+  const now = await $.clock.now()
+  if (now - live.nudgedAt < POLL_MS) return
+  live.nudgedAt = now
+  kick($, live, options)
+}
+
 function loop($: EngineInterface, live: Live, options: Readonly<Record<string, unknown>>, delay: number) {
   $.clock.after(delay, () => {
     void flush($, live, options)
@@ -120,6 +133,20 @@ async function readAll($: EngineInterface, prefix: string): Promise<Map<string, 
   return out
 }
 
+// Unassigned records give way to new work: the oldest become daily totals.
+async function foldOldest($: EngineInterface, keys: string[], n: number) {
+  const all: [string, Pending][] = []
+  for (const k of keys) {
+    const v = (await $.store.get(k)) as Pending | undefined
+    if (v) all.push([k, v])
+  }
+  all.sort((a, b) => a[1].record.at - b[1].record.at)
+  for (const [k, p] of all.slice(0, n)) {
+    await addDaily($, p)
+    await $.store.delete(k)
+  }
+}
+
 async function addDaily($: EngineInterface, p: Pending) {
   const daily = { ...((await $.store.get('unassigned_daily')) as Daily | undefined) }
   const day = new Date(p.record.at).toISOString().slice(0, 10)
@@ -135,7 +162,7 @@ async function addDaily($: EngineInterface, p: Pending) {
 }
 
 async function getJson($: EngineInterface, cfg: Config, path: string): Promise<{ status: number; body: Record<string, unknown> }> {
-  const res = await $.http.fetch(`${cfg.baseUrl}${path}`, { method: 'GET', headers: { authorization: `Bearer ${cfg.token}` }, timeoutMs: 10_000 })
+  const res = await $.http.fetch(`${cfg.baseUrl}${path}`, { method: 'GET', headers: { authorization: `Bearer ${cfg.token}` }, redirect: 'manual', timeoutMs: 10_000 })
   let body: Record<string, unknown> = {}
   try {
     body = JSON.parse(res.text) as Record<string, unknown>
@@ -156,9 +183,11 @@ async function tidy($: EngineInterface, live: Live, now: number): Promise<{ pend
       await $.store.delete(k)
     }
   }
+  // Records before links: a link made mid-pass is then always seen by the records read before it.
+  const waiting = await readAll($, PENDING)
   const links = [...(await readAll($, 'link:')).values()] as Link[]
   const pending = new Map<string, Pending>()
-  for (const [k, v] of await readAll($, PENDING)) {
+  for (const [k, v] of waiting) {
     const p = v as Pending
     if (p.record.at < now - maxAgeDays * DAY) {
       await $.store.delete(k)
@@ -314,6 +343,7 @@ async function postBatch($: EngineInterface, live: Live, cfg: Config, timerId: s
       method: 'POST',
       headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json' },
       body,
+      redirect: 'manual',
       timeoutMs: 15_000,
     })
   } catch {
@@ -370,7 +400,9 @@ async function unlinkTimer($: EngineInterface, input: Record<string, unknown>): 
   const l = (await $.store.get(key)) as Link | undefined
   if (!l) return `This session has no link to timer ${input.timer_id}; nothing changed.`
   const parsed = typeof input.stopped_at === 'string' ? Date.parse(input.stopped_at) : NaN
-  l.stopped_at = Number.isFinite(parsed) ? parsed : await $.clock.now()
+  // Never earlier than now: a whole-second or wrong-zone time would drop linked work.
+  // A later time is kept; the server's end_time filters records before sending.
+  l.stopped_at = Math.max(Number.isFinite(parsed) ? parsed : 0, await $.clock.now())
   await $.store.set(key, l)
   return `Timer ${l.timer_id} stopped; its token usage will be sent.`
 }
@@ -445,7 +477,7 @@ async function statusText($: EngineInterface, live: Live, options: Readonly<Reco
 }
 
 export const register: Register = (on, options) => {
-  const live: Live = { cfg: undefined, lastModel: 'unknown', sending: false, again: false, looping: false, polling: false, backoff: 0, retryAt: 0, checkedAt: {}, problem: undefined, unreachable: false, unlinked: false, conflicts: 0, unavailable: 0, shown: undefined }
+  const live: Live = { cfg: undefined, lastModel: 'unknown', sending: false, again: false, looping: false, polling: false, backoff: 0, retryAt: 0, checkedAt: {}, nudgedAt: -Infinity, problem: undefined, unreachable: false, unlinked: false, conflicts: 0, unavailable: 0, shown: undefined }
 
   on('session.start', async ($, e, next) => {
     const res = await next(e)
@@ -480,14 +512,14 @@ export const register: Register = (on, options) => {
       const category: Category = e.agentId === undefined ? 'main' : 'subagent'
       if (r.usage === null) {
         live.unavailable++
-        void bump($, { unavailable: 1 }).then(() => kick($, live, options))
+        void bump($, { unavailable: 1 }).then(() => nudge($, live, options))
       } else {
         const model = String(r.usage.model ?? '')
         if (category === 'main' && model) live.lastModel = model
         const usage = r.usage
         safely($, async () => {
           await keep($, usage, category, model)
-          kick($, live, options)
+          await nudge($, live, options)
         })
       }
     } catch {

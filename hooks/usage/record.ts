@@ -67,13 +67,13 @@ export function toRecord(u: UsageLike, category: Category, at: number, eventId: 
   return r
 }
 
-// The Parallel Hours usage-events contract (time-kpi #313).
+// The Parallel Hours usage-events contract.
 export function toWire(r: UsageRecord): Record<string, unknown> {
   const w: Record<string, unknown> = {
     event_id: r.event_id,
     occurred_at: new Date(r.at).toISOString(),
     category: r.category,
-    model_id: r.model,
+    model_id: modelId(r.model),
     input_tokens: r.input_tokens,
     output_tokens: r.output_tokens,
     cache_read_tokens: r.cache_read_input_tokens,
@@ -83,6 +83,11 @@ export function toWire(r: UsageRecord): Record<string, unknown> {
   if (r.ephemeral_1h_input_tokens !== undefined) w.cache_write_1h_tokens = r.ephemeral_1h_input_tokens
   if (r.context_window_tokens !== undefined) w.context_window_tokens = r.context_window_tokens
   return w
+}
+
+// The server accepts up to 100 of [A-Za-z0-9._:[]-]; e.g. Vertex's `@` becomes `-`.
+function modelId(m: string): string {
+  return m.replace(/[^A-Za-z0-9._:\[\]-]/g, '-').slice(0, 100) || 'unknown'
 }
 
 export type TokenSource = 'TKPI_PAT' | 'plugin setting' | 'none'

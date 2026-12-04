@@ -25,3 +25,7 @@ def test_install_links_use_version(doc):
 
 def test_readme_skills_heading():
     assert f"#### Skills (v{VERSION})" in (REPO / "README.md").read_text()
+
+
+def test_usage_mod_client_version():
+    assert f"const CLIENT_VERSION = '{VERSION}'" in (REPO / "hooks/usage/register.ts").read_text()
