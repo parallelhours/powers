@@ -160,6 +160,13 @@ Note the returned `timer_id` and `session_id`.
 
 ---
 
+### 6a — Link token usage to the timer
+If the `parallelhours_usage_link` tool is available (listed as `mcp__parallel-powers__parallelhours_usage_link`; it exists only when **Send token usage** is on for parallel-powers in `/plugin`), call it right away with `timer_id=<timer_id>`. From then on, each model request in this Claude Code session is recorded against that timer, and sent after the timer stops.
+
+If the tool isn't available, don't stop: say once in the report that token usage isn't being recorded for this session, and continue.
+
+---
+
 ### 6b — Persist session state
 Write the following JSON to `.session.json` at the repo root:
 

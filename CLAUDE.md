@@ -27,6 +27,7 @@ hooks/                           # Hook scripts and configuration
   session_start_timer_check.py   #   Warns if no timer is running at session start
   prompt_counter.py              #   Auto-increments prompt_count on user prompts
   pre-commit-lint.sh             #   Runs ruff lint before git commit
+  usage/register.ts              #   Claude Code mod: token usage to the linked timer (opt-in)
 .opencode/                       # OpenCode plugin
   plugins/parallel-powers.js     #   JS plugin (hook equivalents)
   skills/                        #   Skills for OpenCode discovery
@@ -39,7 +40,7 @@ hooks/                           # Hook scripts and configuration
 **Claude Code** — load from release zip or local clone:
 ```bash
 # From release zip (no clone needed):
-claude --plugin-url https://github.com/parallelhours/powers/releases/download/v1.4.8/parallel-powers.zip
+claude --plugin-url https://github.com/parallelhours/powers/releases/download/v1.5.0/parallel-powers.zip
 
 # Or from a local clone:
 claude --plugin-dir /path/to/parallel-powers
@@ -59,7 +60,7 @@ Skills are available via the `skill` tool. If OpenCode doesn't discover them aut
 ### Skill vs hook model
 
 - **Skills** (`skills/`) define multi-step workflows that Claude/OpenCode executes — checking git state, calling MCP tools, creating branches, starting timers. The user can run them as slash commands, and the agent can run them when asked (e.g. "start a session for #12").
-- **Hooks** (`hooks/`) fire automatically on session events — warn on missing timer at startup, count prompts on each user message (token logging is temporarily off; see #19). These run as background scripts, invisible to the agent.
+- **Hooks** (`hooks/`) fire automatically on session events — warn on missing timer at startup, count prompts on each user message. `hooks/usage/` is a Claude Code mod (hooks module) that reports token usage to the linked timer when turned on in `/plugin`; see `agent-docs/03-howto/token-usage.md`. These run as background scripts, invisible to the agent.
 - Both can use **MCP tools** (the skills call parallelhours MCP tools directly; hooks use the REST API).
 
 ### Requirements

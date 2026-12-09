@@ -63,7 +63,7 @@ Call `get_active_timers()`.
 ### 2 — Gather session details
 
 #### Autonomous mode (default)
-Skip all prompts. Prompts are counted by hooks. Token counts are temporarily unavailable (see #19):
+Skip all prompts. Prompts are counted by hooks. Token counts are sent by the parallel-powers usage mod when it's on (step 3a), not by this skill:
 - **prompt_count**: already auto-incremented on the timer by the `UserPromptSubmit` hook — pass `0` to `stop_timer`. The server keeps the accumulated count when `prompt_count` is 0 or missing, and a positive value can only raise it, never lower it
 - **estimated_ai_min**: full `elapsed_minutes` (session was fully AI-driven)
 - **model_id**: the model ID you are running as (from your system prompt, e.g. `claude-opus-5-5`)
@@ -98,6 +98,9 @@ Determine mode: `"delegated"` if `estimated_ai_min` was provided and > half of `
 Note the returned `duration_minutes` and `loc_added`/`loc_deleted` confirmation.
 
 **If LOC is null/missing:** auto-capture requires the MCP process to have been running since timer start (in-memory SHA state). If the process restarted mid-session, LOC won't be captured automatically. In that case, get the diff from the PR or `git diff --numstat` and call `patch_time_entry(timer_id=<timer_id>, loc_added=<n>, loc_deleted=<n>)` after stopping.
+
+### 3a — Tell the usage mod the timer stopped
+If the `parallelhours_usage_unlink` tool is available (listed as `mcp__parallel-powers__parallelhours_usage_unlink`), call it right after the stop with `timer_id=<timer_id>` and `stopped_at=<the stop's end time, or the current time if the stop didn't return one, as ISO 8601 UTC>`. The mod then sends this session's token usage for that timer. If the tool isn't available, token usage isn't being recorded: report `Tokens: not recorded` and continue.
 
 After a successful stop, delete `.session.json` if it exists (`rm -f .session.json`).
 
@@ -172,7 +175,7 @@ Session ended
   Prompts:    auto-tracked  (or <count> if manual)
   AI min:     <duration_minutes> min delegated  (or manual values)
   Model:      <model_id>  (autonomous) / not logged  (manual, if skipped)
-  Tokens:     unavailable
+  Tokens:     sent by the usage mod  (or "not recorded" if its tools aren't available)
   Code:       +<loc_added> -<loc_deleted> LOC (or "not tracked" if unavailable)
   Speedup:    <ai_speedup_ratio>x  (or "no estimate" if task not estimated)
   Focus:      <score>/10 (<qualifying_focus_minutes> qualifying min today)

@@ -1,6 +1,10 @@
 # parallel-powers
 
-Human-in-the-loop framework for agentic-assisted product development. Adds session management skills, automated hooks, and MCP servers that give coding agents time tracking and workflow powers — useful for anyone whose agentic workflow needs structured session start/end and prompt counting against a time-tracking backend. (Automatic token logging is temporarily off; see [#19](https://github.com/parallelhours/powers/issues/19).)
+Human-in-the-loop framework for agentic-assisted product development. Adds session management skills, automated hooks, and MCP servers that give coding agents time tracking and workflow powers — useful for anyone whose agentic workflow needs structured session start/end and prompt counting against a time-tracking backend. (Claude Code token usage can be reported to Parallel Hours, off by default; see [Report token usage](agent-docs/03-howto/token-usage.md).)
+
+## New in v1.5.0: token usage for Claude Code
+
+v1.5.0 adds an opt-in way to send Claude Code's token counts to the Parallel Hours timer you're working against, replacing the token hooks that v1.4.8 turned off ([#19](https://github.com/parallelhours/powers/issues/19)). It's **off by default**, records no prompts, answers or tool calls, and sends each model request once, to the linked timer only. It needs Claude Code v2.1.287 or later, and a Parallel Hours server that supports usage events. To turn it on, and for what's counted and what isn't, see [Report token usage](agent-docs/03-howto/token-usage.md). Codex and OpenCode don't report token usage yet; missing counts mean unavailable, not zero.
 
 ## Upgrading to v1.4.8
 
@@ -30,7 +34,7 @@ The repo is a **Claude Code plugin**, **Codex plugin**, and **OpenCode plugin** 
 | **Hooks** (`hooks/`) | Trigger automatically on events: warn on missing timer at startup, count prompts on each message, lint before git commit (token logging is temporarily off; see #19) |
 | **OpenCode plugin** (`.opencode/`) | JS plugin with equivalent hook behavior, plus skills for OpenCode's `skill` tool |
 
-#### Skills (v1.4.8)
+#### Skills (v1.5.0)
 
 | Skill | Invoke as | Description |
 |-------|-----------|-------------|
@@ -54,7 +58,7 @@ Install the parallelhours MCP separately using `mcps/installer.py` (see MCP Serv
 
 ```bash
 # From release (no clone needed):
-claude --plugin-url https://github.com/parallelhours/powers/releases/download/v1.4.8/parallel-powers.zip
+claude --plugin-url https://github.com/parallelhours/powers/releases/download/v1.5.0/parallel-powers.zip
 
 # Or from a local clone:
 claude --plugin-dir /path/to/powers
